@@ -2,8 +2,8 @@ pipeline {
     agent any
 
     environment {
-        DOCKER_IMAGE = "YOUR_DOCKERHUB_USERNAME/demo"
-        IMAGE_TAG = "v1"
+        DOCKER_IMAGE = "vijay14082003/demo"
+        IMAGE_TAG = "vijay"
     }
 
     stages {
