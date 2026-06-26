@@ -3,13 +3,12 @@ pipeline {
 
     environment {
         DOCKER_IMAGE = "vijay14082003/demo"
-        IMAGE_TAG = "vijay"
-        // Ensure KUBECONFIG is set if Jenkins is not on the same node as the cluster
-        // KUBECONFIG = "/var/lib/jenkins/.kube/config" 
+        IMAGE_TAG = "v1"
     }
 
     stages {
-        stage('Checkout') {
+
+        stage('Checkout SCM') {
             steps {
                 checkout scm
             }
@@ -17,29 +16,33 @@ pipeline {
 
         stage('Build') {
             steps {
-                // Use sh inside a tool block or ensure maven is in PATH
                 sh 'mvn clean package -DskipTests'
             }
         }
 
         stage('Build Docker Image') {
             steps {
-                sh 'docker build -t ${DOCKER_IMAGE}:${IMAGE_TAG} .'
+                sh """
+                docker build -t ${DOCKER_IMAGE}:${IMAGE_TAG} .
+                """
             }
         }
 
         stage('Push to Docker Hub') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'dockerhub',
-                    usernameVariable: 'DOCKER_USER',
-                    passwordVariable: 'DOCKER_PASS'
-                )]) {
-                    script {
-                        sh "echo ${DOCKER_PASS} | docker login -u ${DOCKER_USER} --password-stdin"
-                        sh "docker push ${DOCKER_IMAGE}:${IMAGE_TAG}"
-                        sh "docker logout"
-                    }
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_PASS'
+                    )
+                ]) {
+
+                    sh """
+                    echo \$DOCKER_PASS | docker login -u \$DOCKER_USER --password-stdin
+                    docker push ${DOCKER_IMAGE}:${IMAGE_TAG}
+                    docker logout
+                    """
                 }
             }
         }
@@ -47,14 +50,28 @@ pipeline {
         stage('Deploy to Kubernetes') {
             steps {
                 script {
-                    // Check if deployment exists to decide between set image or create
-                    def deploymentExists = sh(script: "kubectl get deployment demo", returnStatus: true) == 0
-                    
-                    if (deploymentExists) {
-                        sh "kubectl set image deployment/demo demo=${DOCKER_IMAGE}:${IMAGE_TAG}"
+
+                    def deploymentExists = sh(
+                        script: "kubectl get deployment demo >/dev/null 2>&1",
+                        returnStatus: true
+                    )
+
+                    if (deploymentExists == 0) {
+
+                        sh """
+                        kubectl set image deployment/demo demo=${DOCKER_IMAGE}:${IMAGE_TAG}
+                        kubectl rollout status deployment/demo
+                        """
+
                     } else {
-                        sh "kubectl create deployment demo --image=${DOCKER_IMAGE}:${IMAGE_TAG}"
+
+                        sh """
+                        kubectl create deployment demo --image=${DOCKER_IMAGE}:${IMAGE_TAG}
+                        kubectl rollout status deployment/demo
+                        """
+
                     }
+
                 }
             }
         }
@@ -62,23 +79,60 @@ pipeline {
         stage('Expose Service') {
             steps {
                 script {
-                    def serviceExists = sh(script: "kubectl get service demo", returnStatus: true) == 0
-                    if (!serviceExists) {
-                        sh "kubectl expose deployment demo --type=NodePort --port=8080 --target-port=8080"
+
+                    def serviceExists = sh(
+                        script: "kubectl get service demo >/dev/null 2>&1",
+                        returnStatus: true
+                    )
+
+                    if (serviceExists != 0) {
+
+                        sh """
+                        kubectl expose deployment demo \
+                        --type=NodePort \
+                        --port=8080 \
+                        --target-port=8080
+                        """
+
+                    } else {
+                        echo "Service already exists."
                     }
+
                 }
             }
         }
 
         stage('Verify') {
             steps {
-                sh 'kubectl get all'
+                sh '''
+                echo "========== Deployments =========="
+                kubectl get deployments
+
+                echo "========== Pods =========="
+                kubectl get pods
+
+                echo "========== Services =========="
+                kubectl get svc
+
+                echo "========== All Resources =========="
+                kubectl get all
+                '''
             }
         }
     }
 
     post {
-        success { echo 'CI/CD Pipeline Executed Successfully!' }
-        failure { echo 'Pipeline Failed! Check console for errors.' }
+
+        success {
+            echo "CI/CD Pipeline Executed Successfully!"
+        }
+
+        failure {
+            echo "Pipeline Failed! Check the console output."
+        }
+
+        always {
+            cleanWs()
+        }
     }
 }
